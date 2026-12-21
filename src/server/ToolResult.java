@@ -97,6 +97,16 @@ public sealed interface ToolResult<T> {
             return ToolResult.timeout(
                     "Operation was interrupted (likely timed out)");
         }
+        // A thread interrupted while blocked on an InterruptibleChannel
+        // (e.g. Bio-Formats reading pixels from a file channel) receives
+        // ClosedByInterruptException, not InterruptedException.  That is a
+        // timeout/cancellation, not an I/O fault; report it as TIMEOUT so
+        // callers do not mistake a budget overrun for a broken file.
+        if (isInterruptDrivenChannelClose(error)) {
+            return ToolResult.timeout(
+                    "Operation was interrupted while blocked on I/O"
+                    + " (timed out or cancelled): " + describeError(error));
+        }
         if (error instanceof IllegalArgumentException) {
             return ToolResult.invalidArgument(describeError(error));
         }
@@ -104,6 +114,18 @@ public sealed interface ToolResult<T> {
             return ToolResult.ioError(describeError(error), error);
         }
         return ToolResult.ioError(describeError(error), error);
+    }
+
+    private static boolean isInterruptDrivenChannelClose(Throwable error) {
+        for (Throwable t = error; t != null; t = t.getCause()) {
+            if (t instanceof java.nio.channels.ClosedByInterruptException) {
+                return true;
+            }
+            if (t.getCause() == t) {
+                break;
+            }
+        }
+        return false;
     }
 
     /**
